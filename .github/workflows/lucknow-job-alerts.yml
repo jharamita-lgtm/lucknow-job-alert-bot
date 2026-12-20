@@ -1,0 +1,84 @@
+name: Lucknow Job Alerts
+
+on:
+  schedule:
+    # Runs every 30 minutes, 24x7 (free on GitHub Actions)
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run without sending alerts or updating sent_jobs.json"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lucknow-job-alerts
+  cancel-in-progress: false
+
+jobs:
+  check-jobs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Lucknow fresher job alert bot
+        env:
+          # Primary: Meta WhatsApp Cloud API
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_TO_NUMBER: ${{ secrets.WHATSAPP_TO_NUMBER }}
+          WHATSAPP_API_VERSION: ${{ secrets.WHATSAPP_API_VERSION || 'v21.0' }}
+          WHATSAPP_TEMPLATE_NAME: ${{ secrets.WHATSAPP_TEMPLATE_NAME }}
+          WHATSAPP_TEMPLATE_LANG: ${{ secrets.WHATSAPP_TEMPLATE_LANG || 'en_US' }}
+
+          # Fallback: Telegram Bot API
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NOTIFY_BOTH: ${{ secrets.NOTIFY_BOTH || 'false' }}
+
+          # Optional: Gmail IMAP alerts (Naukri, Indeed, Apna)
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_IMAP_HOST: ${{ secrets.GMAIL_IMAP_HOST || 'imap.gmail.com' }}
+          GMAIL_IMAP_MAILBOX: ${{ secrets.GMAIL_IMAP_MAILBOX || 'INBOX' }}
+
+          # Optional tuning
+          EXTRA_RSS_FEEDS: ${{ secrets.EXTRA_RSS_FEEDS }}
+          MAX_ALERTS_PER_RUN: ${{ secrets.MAX_ALERTS_PER_RUN || '10' }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 bot.py --dry-run
+          else
+            python3 bot.py
+          fi
+
+      - name: Commit updated sent_jobs.json
+        if: inputs.dry_run != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- sent_jobs.json; then
+            git add sent_jobs.json
+            git commit -m "chore: update sent_jobs.json [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "No changes to sent_jobs.json"
+          fi
